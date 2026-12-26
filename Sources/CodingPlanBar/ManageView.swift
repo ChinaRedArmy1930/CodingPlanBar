@@ -265,7 +265,7 @@ struct ManageView: View {
                         .labelsHidden()
                         .controlSize(.small)
                 }
-                Text("覆盖周额度与 5h 窗口；提前至少 15 分钟，并始终大于自动刷新间隔")
+                Text("覆盖周期额度（周/月）与 5h 窗口；提前至少 15 分钟，并始终大于自动刷新间隔")
                     .font(.system(size: 9))
                     .foregroundStyle(.tertiary)
                     .frame(maxWidth: .infinity, alignment: .leading)

@@ -76,12 +76,14 @@ enum MenuBarMode: String, CaseIterable {
     case ringPercent = "ring_percent"
     case ringOnly = "ring_only"
     case percentOnly = "percent_only"
+    case detailed = "detailed"
 
     var title: String {
         switch self {
         case .ringPercent: return "圆环+百分比"
         case .ringOnly: return "仅圆环"
         case .percentOnly: return "仅百分比"
+        case .detailed: return "小进度条"
         }
     }
 }
@@ -216,6 +218,8 @@ struct ProviderSnapshot {
     let extraLines: [String]       // 附加说明（如 MCP 明细）
     let fetchedAt: Date
     var displayStyle: SnapshotDisplayStyle = .quota
+    /// limit_month_code：编程已用占总月池的比例（与网页端 Kimi 共用同一月池），仅在总月池存在时有意义
+    var codeUsedPct: Int? = nil
 }
 
 extension ProviderSnapshot {
@@ -238,6 +242,7 @@ extension ProviderSnapshot {
         guard let metric = innerMetric else { return nil }
         return "\(metric.label) \(metric.remainingPct)%"
     }
+
 }
 
 extension ProviderRuntime {
@@ -606,7 +611,7 @@ enum SnapshotBuilder {
 
     /// 百分比指标：remaining = 100 - used
     private static func percentMetric(label: String, usedPct: Int, resetDate: Date?) -> ProviderSnapshot.Metric {
-        let rem = max(0, 100 - usedPct)
+        let rem = min(100, max(0, 100 - usedPct))
         return .init(
             label: label,
             remainingFraction: Double(rem) / 100.0,
@@ -617,27 +622,53 @@ enum SnapshotBuilder {
     }
 
     static func kimi(from data: Data) -> ProviderSnapshot? {
-        let decoded = try? decoder.decode(KimiResponse.self, from: data)
-        guard let usage = decoded?.usage else { return nil }
-        let fiveHour = decoded?.usages?["limit_5h"]
-        let used = Int(usage.used ?? "") ?? 0
-        let limit = Int(usage.limit) ?? 0
-        let weekly = decoded?.usages?["limit_7d"]
-        let remaining = Int(usage.remaining ?? "")
-            ?? (limit > 0 ? max(0, limit - used) : nil)
-            ?? weekly.map { max(0, limit - Int(($0.usedRatio * Double(limit)).rounded())) }
-            ?? 0
+        guard let decoded = try? decoder.decode(KimiResponse.self, from: data) else { return nil }
+        let usages = decoded.usages
+        let fiveHour = usages?["limit_5h"]
 
-        var metrics: [ProviderSnapshot.Metric] = []
-        if limit > 0 {
-            metrics.append(.init(
+        // 官方 CLI 口径：主额度优先 limit_7d → limit_month_total → limit_month_code；返回的周/月窗口同时列出。
+        // 取消周额度后顶层 usage 仍返回 100/100，仅作无比例窗口时的旧格式兜底。
+        var quotaMetrics: [ProviderSnapshot.Metric] = []
+        if let weekly = usages?["limit_7d"] {
+            quotaMetrics.append(percentMetric(
                 label: "周额度剩余",
-                remainingFraction: Double(remaining) / Double(limit),
-                valueText: "\(remaining)/\(limit)",
-                resetDate: ISODate.parse(usage.resetTime),
-                remainingPct: remaining
+                usedPct: Int((weekly.usedRatio * 100).rounded()),
+                resetDate: ISODate.parse(weekly.resetTime)
             ))
         }
+        if let monthTotal = usages?["limit_month_total"] {
+            quotaMetrics.append(percentMetric(
+                label: "月总额度剩余",
+                usedPct: Int((monthTotal.usedRatio * 100).rounded()),
+                resetDate: ISODate.parse(monthTotal.resetTime)
+            ))
+        }
+        if usages?["limit_month_total"] == nil, let monthCode = usages?["limit_month_code"] {
+            quotaMetrics.append(percentMetric(
+                label: "月编程额度剩余",
+                usedPct: Int((monthCode.usedRatio * 100).rounded()),
+                resetDate: ISODate.parse(monthCode.resetTime)
+            ))
+        }
+        if quotaMetrics.isEmpty, let usage = decoded.usage {
+            let used = Int(usage.used ?? "") ?? 0
+            let limit = Int(usage.limit) ?? 0
+            if limit > 0 {
+                let remaining = min(limit, max(0, Int(usage.remaining ?? "") ?? (limit - used)))
+                let remPct = Int((Double(remaining) / Double(limit) * 100).rounded())
+                quotaMetrics.append(.init(
+                    label: "周额度剩余",
+                    remainingFraction: Double(remaining) / Double(limit),
+                    valueText: "\(remaining)/\(limit)",
+                    resetDate: ISODate.parse(usage.resetTime),
+                    remainingPct: remPct
+                ))
+            }
+        }
+
+        guard let primaryMetric = quotaMetrics.first else { return nil }
+        let primaryLabel = primaryMetric.label.replacingOccurrences(of: "剩余", with: "")
+        var metrics: [ProviderSnapshot.Metric] = quotaMetrics
         if let ratio = fiveHour?.usedRatio {
             metrics.append(percentMetric(
                 label: "5h 窗口剩余",
@@ -646,7 +677,7 @@ enum SnapshotBuilder {
             ))
         }
         var boosterLine: String?
-        if let wallet = decoded?.boosterWallet,
+        if let wallet = decoded.boosterWallet,
            let totalText = wallet.monthlyChargeLimit?.priceInCents,
            let usedText = wallet.monthlyUsed?.priceInCents,
            let total = Double(totalText), let used = Double(usedText), total > 0 {
@@ -666,14 +697,25 @@ enum SnapshotBuilder {
                 boosterLine = "加油包未检测到使用 · 本月可购 \(F.moneyShort(cents: total, currency: wallet.monthlyChargeLimit?.currency))"
             }
         }
+        var extras: [String] = []
+        var codeUsedPct: Int? = nil
+        if usages?["limit_month_total"] != nil, let monthCode = usages?["limit_month_code"] {
+            let totalUsedPct = Int((min(1, max(0, usages?["limit_month_total"]?.usedRatio ?? 0)) * 100).rounded())
+            let codeUsed = Int((min(1, max(0, monthCode.usedRatio)) * 100).rounded())
+            let otherUsed = max(0, totalUsedPct - codeUsed)
+            codeUsedPct = codeUsed
+            extras.append("月总池已用构成：编程 \(codeUsed)% · 其他 \(otherUsed)%")
+        }
+        if let boosterLine { extras.append(boosterLine) }
         return ProviderSnapshot(
-            remainingPct: limit > 0 ? remaining : nil,
-            menuText: "\(remaining)%",
-            primaryLabel: "周额度",
+            remainingPct: primaryMetric.remainingPct,
+            menuText: "\(primaryMetric.remainingPct)%",
+            primaryLabel: primaryLabel,
             badge: "Coding Plan",
             metrics: metrics,
-            extraLines: boosterLine.map { [$0] } ?? [],
-            fetchedAt: Date()
+            extraLines: extras,
+            fetchedAt: Date(),
+            codeUsedPct: codeUsedPct
         )
     }
 
@@ -1014,7 +1056,7 @@ enum F {
 }
 
 /// 圆环进度图标（菜单栏与面板共用）：
-/// 外圈 = 周额度剩余（描边圆环），内圈 = 5h 窗口剩余（实心扇形）；两者分别按阈值着色
+/// 外圈 = 主周期额度剩余（周/月总，描边圆环），内圈 = 5h 窗口剩余（实心扇形）；两者分别按阈值着色
 func ringImage(remainingPct: Int?, innerPct: Int? = nil, size: CGFloat) -> NSImage {
     let img = NSImage(size: NSSize(width: size, height: size))
     img.lockFocus()
@@ -1076,4 +1118,60 @@ func ringImage(remainingPct: Int?, innerPct: Int? = nil, size: CGFloat) -> NSIma
 
     img.unlockFocus()
     return img
+}
+
+/// 菜单栏超紧凑竖向双柱：左粗深柱 = 主周期剩余（月/周额度），右细浅柱 = 5h 窗口剩余；无 5h 时只画左柱
+func rectBarImage(remainingPct: Int?, innerPct: Int? = nil, width: CGFloat = 14, height: CGFloat = 16) -> NSImage {
+    let img = NSImage(size: NSSize(width: width, height: height))
+    img.lockFocus()
+
+    func drawColumn(x: CGFloat, colWidth: CGFloat, pct: Int?, trackAlpha: CGFloat, fillAlpha: CGFloat) {
+        let trackRect = NSRect(x: x, y: 0, width: colWidth, height: height)
+        NSColor.separatorColor.withAlphaComponent(trackAlpha).setFill()
+        NSBezierPath(roundedRect: trackRect, xRadius: 1.5, yRadius: 1.5).fill()
+
+        guard let pct, pct > 0 else { return }
+        let clamped = CGFloat(min(pct, 100)) / 100.0
+        let fillHeight = min(height, max(colWidth, height * clamped))
+        let fillRect = NSRect(x: x, y: 0, width: colWidth, height: fillHeight)
+        F.statusColor(remainingPct: pct).withAlphaComponent(fillAlpha).setFill()
+        NSBezierPath(roundedRect: fillRect, xRadius: 1.5, yRadius: 1.5).fill()
+    }
+
+    if let innerPct {
+        drawColumn(x: 0, colWidth: 7, pct: remainingPct, trackAlpha: 0.5, fillAlpha: 1.0)
+        drawColumn(x: width - 4, colWidth: 4, pct: innerPct, trackAlpha: 0.22, fillAlpha: 0.5)
+    } else {
+        drawColumn(x: (width - 7) / 2, colWidth: 7, pct: remainingPct, trackAlpha: 0.5, fillAlpha: 1.0)
+    }
+
+    img.unlockFocus()
+    return img
+}
+
+private var brandLogoCache: [String: NSImage] = [:]
+
+/// 品牌 Logo（随深浅色菜单栏切换 Kimi 黑/白 K 标）；找不到资源时返回 nil 由调用方回退 emoji
+func brandLogoImage(for kind: ProviderKind?) -> NSImage? {
+    let baseName: String
+    switch kind {
+    case .kimi:
+        let isDark = NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        baseName = isDark ? "kimi-dark" : "kimi"
+    case .glm: baseName = "glm"
+    case .deepseek: baseName = "deepseek"
+    default: return nil
+    }
+
+    if let cached = brandLogoCache[baseName] { return cached }
+    var path = Bundle.main.path(forResource: baseName, ofType: "png")
+    if path == nil {
+        let devPath = FileManager.default.currentDirectoryPath + "/Resources/Logos/\(baseName).png"
+        if FileManager.default.fileExists(atPath: devPath) { path = devPath }
+    }
+    guard let path, let image = NSImage(contentsOfFile: path) else { return nil }
+    image.size = NSSize(width: 14, height: 14)
+    image.isTemplate = false
+    brandLogoCache[baseName] = image
+    return image
 }

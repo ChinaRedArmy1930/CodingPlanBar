@@ -17,12 +17,12 @@ swift --version
 ## 界面
 
 - **菜单栏**：每个 Provider 一个双圆环进度指示器 + 剩余百分比
-  - 外圈为周额度剩余（描边圆环），内圈为 5h 窗口剩余（实心扇形），两者分别按绿/黄/红阈值着色
-  - 支持三种密度：圆环+百分比 / 仅圆环 / 仅百分比
+  - 外圈为主周期额度剩余（周额度或月总额度，描边圆环），内圈为 5h 窗口剩余（实心扇形），两者分别按绿/黄/红阈值着色
+  - 支持四种密度：圆环+百分比 / 仅圆环 / 仅百分比 / 小进度条（每家约 30pt：企业 Logo 在前 + 竖向双柱，左粗深柱为主周期月/周额度、右细浅柱为 5h 额度，具体百分比与月编程构成在悬停提示和面板里查看）
 - **点击图标**：弹出 CCSwitch 风格的面板（Popover）
   - Provider 卡片：圆环 + 大号剩余百分比 + 徽章（套餐等级）
   - DeepSeek 等 API 余额渠道不显示百分比圆环，直接以金额展示账户余额，并列出充值与赠送余额
-  - 指标进度条：周额度 / 5h 窗口 / Kimi 加油包 / MCP 月度
+  - 指标进度条：周额度 / 月总额度（按接口返回窗口列出）/ 5h 窗口 / Kimi 加油包 / MCP 月度；Kimi 月总池附「编程 / 其他」已用构成说明
   - GLM 官方 24 小时 / 7 天消耗趋势
   - 重置时间与倒计时
   - 7 天本地趋势曲线、消耗速率与耗尽预测
@@ -156,7 +156,7 @@ sqlite3 ~/.config/coding-plan-bar/coding-plan-bar.sqlite \
 
 | 字段 | 默认 | 说明 |
 |---|---|---|
-| `menu_bar_mode` | `ring_percent` | `ring_percent` 圆环+百分比；`ring_only` 仅圆环；`percent_only` 仅百分比 |
+| `menu_bar_mode` | `ring_percent` | `ring_percent` 圆环+百分比；`ring_only` 仅圆环；`percent_only` 仅百分比；`detailed` 小进度条 |
 | `notifications_enabled` | `true` | 额度从高于黄色阈值降到低于阈值时发送系统通知 |
 | `reset_notifications_enabled` | `true` | 周额度 / 5h 窗口快重置时发送系统提醒；提前量至少 15 分钟，并会大于自动刷新间隔 |
 | `launch_at_login` | `false` | GUI 与系统登录项同步；外部修改配置后应用会自动注册/注销 |

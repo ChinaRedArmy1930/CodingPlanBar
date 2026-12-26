@@ -324,7 +324,7 @@ struct MetricRow: View {
                 Text(metric.label)
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
-                    .frame(width: 76, alignment: .leading)
+                    .frame(width: 92, alignment: .leading)
                 LinearBar(fraction: metric.remainingFraction, color: statusColor, height: 5)
                 Text(metric.valueText)
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
@@ -337,7 +337,7 @@ struct MetricRow: View {
                     .font(.system(size: 10))
                     .foregroundStyle(.tertiary)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.leading, 84)
+                    .padding(.leading, 100)
             }
         }
     }

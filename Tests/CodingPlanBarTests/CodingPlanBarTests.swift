@@ -62,6 +62,83 @@ final class CodingPlanBarTests: XCTestCase {
         }
     }
 
+    func testKimiSnapshotPrefersMonthlyTotalOverLegacyUsageWhenWeeklyRemoved() throws {
+        let data = jsonData("""
+        {
+          "usage": {
+            "limit": "100",
+            "remaining": "100",
+            "resetTime": "2026-12-30T07:59:53Z"
+          },
+          "usages": {
+            "limit_5h": {
+              "used_ratio": 0.213,
+              "reset_time": "2026-12-24T19:59:53Z"
+            },
+            "limit_month_total": {
+              "used_ratio": 0.8815,
+              "reset_time": "2026-12-25T08:00:04Z"
+            },
+            "limit_month_code": {
+              "used_ratio": 0.5054,
+              "reset_time": "2026-12-25T08:00:04Z"
+            }
+          }
+        }
+        """)
+
+        let snapshot = try XCTUnwrap(SnapshotBuilder.kimi(from: data))
+        XCTAssertEqual(snapshot.remainingPct, 12)
+        XCTAssertEqual(snapshot.menuText, "12%")
+        XCTAssertEqual(snapshot.primaryLabel, "月总额度")
+        XCTAssertEqual(snapshot.metrics.map(\.label), ["月总额度剩余", "5h 窗口剩余"])
+        XCTAssertEqual(snapshot.metrics.map(\.remainingPct), [12, 79])
+        XCTAssertEqual(snapshot.extraLines, ["月总池已用构成：编程 51% · 其他 37%"])
+        XCTAssertEqual(snapshot.metrics.first?.resetDate, ISODate.parse("2026-12-25T08:00:04Z"))
+    }
+
+    func testKimiSnapshotListsWeeklyAndMonthlyTogetherWhenBothPresent() throws {
+        let data = jsonData("""
+        {
+          "usages": {
+            "limit_5h": {"used_ratio": 0.10, "reset_time": "2026-12-25T04:00:00Z"},
+            "limit_7d": {"used_ratio": 0.40, "reset_time": "2026-12-30T08:00:00Z"},
+            "limit_month_total": {"used_ratio": 0.60, "reset_time": "2026-12-25T08:00:00Z"},
+            "limit_month_code": {"used_ratio": 0.20, "reset_time": "2026-12-25T08:00:00Z"}
+          }
+        }
+        """)
+        let snapshot = try XCTUnwrap(SnapshotBuilder.kimi(from: data))
+        XCTAssertEqual(snapshot.primaryLabel, "周额度")
+        XCTAssertEqual(snapshot.remainingPct, 60)
+        XCTAssertEqual(snapshot.metrics.map(\.label), ["周额度剩余", "月总额度剩余", "5h 窗口剩余"])
+        XCTAssertEqual(snapshot.metrics.map(\.remainingPct), [60, 40, 90])
+        XCTAssertEqual(snapshot.innerPct, 90)
+    }
+
+    func testKimiSnapshotFallsBackToMonthCodeThenLegacyUsagePercentage() throws {
+        let monthCodeOnly = jsonData("""
+        {
+          "usages": {
+            "limit_month_code": {"used_ratio": 0.25, "reset_time": "2026-12-25T08:00:04Z"}
+          }
+        }
+        """)
+        let codeSnapshot = try XCTUnwrap(SnapshotBuilder.kimi(from: monthCodeOnly))
+        XCTAssertEqual(codeSnapshot.primaryLabel, "月编程额度")
+        XCTAssertEqual(codeSnapshot.remainingPct, 75)
+
+        let legacy = jsonData("""
+        {
+          "usage": {"limit": "200", "remaining": "50", "resetTime": "2026-12-30T07:59:53Z"}
+        }
+        """)
+        let legacySnapshot = try XCTUnwrap(SnapshotBuilder.kimi(from: legacy))
+        XCTAssertEqual(legacySnapshot.primaryLabel, "周额度")
+        XCTAssertEqual(legacySnapshot.remainingPct, 25)
+        XCTAssertEqual(legacySnapshot.metrics.first?.valueText, "50/200")
+    }
+
     func testGLMSnapshotParsesWeeklyFiveHourAndMCP() throws {
         let data = jsonData("""
         {

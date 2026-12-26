@@ -509,7 +509,7 @@ final class AppStore: ObservableObject {
     }
 
     private static func isResetNotificationMetric(_ metric: ProviderSnapshot.Metric) -> Bool {
-        metric.label.contains("周额度") || metric.label.contains("5h")
+        metric.label.contains("周额度") || metric.label.contains("月总额度") || metric.label.contains("月编程额度") || metric.label.contains("5h")
     }
 
     private static func resetNotificationDefaultsKey(providerName: String, metricLabel: String) -> String {

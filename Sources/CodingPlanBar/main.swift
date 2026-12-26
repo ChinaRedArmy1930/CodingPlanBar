@@ -202,6 +202,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         static let plain = NSFont.systemFont(ofSize: 12)
         static let failed = NSFont.systemFont(ofSize: 12, weight: .medium)
         static let loaded = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+        static let tinyIcon = NSFont.systemFont(ofSize: 10)
     }
 
     private func renderTitle() {
@@ -220,7 +221,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         var tooltipLines: [String] = []
         for (i, p) in store.providers.enumerated() {
             if i > 0 {
-                text.append(NSAttributedString(string: "   ", attributes: [
+                text.append(NSAttributedString(string: store.menuBarMode == .detailed ? "  " : "   ", attributes: [
                     .font: TitleFont.plain,
                 ]))
             }
@@ -267,8 +268,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
                         text.append(NSAttributedString(attachment: attachment))
                     case .percentOnly:
                         text.append(NSAttributedString(string: s.menuText, attributes: [
-                        .font: TitleFont.loaded,
-                        .foregroundColor: F.statusColor(remainingPct: s.remainingPct),
+                            .font: TitleFont.loaded,
+                            .foregroundColor: F.statusColor(remainingPct: s.remainingPct),
                         ]))
                         if let innerPct = s.innerPct {
                             text.append(NSAttributedString(string: "·", attributes: [
@@ -280,9 +281,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
                                 .foregroundColor: F.statusColor(remainingPct: innerPct),
                             ]))
                         }
+                    case .detailed:
+                        if let logo = brandLogoImage(for: p.kind) {
+                            let logoAttachment = NSTextAttachment()
+                            logoAttachment.image = logo
+                            logoAttachment.bounds = NSRect(x: 0, y: -3, width: 14, height: 14)
+                            text.append(NSAttributedString(attachment: logoAttachment))
+                        } else {
+                            text.append(NSAttributedString(string: p.icon, attributes: [
+                                .font: TitleFont.tinyIcon,
+                            ]))
+                        }
+                        text.append(NSAttributedString(string: " ", attributes: [
+                            .font: TitleFont.tinyIcon,
+                        ]))
+                        let bar = rectBarImage(remainingPct: s.remainingPct, innerPct: s.innerPct, width: 14, height: 16)
+                        let attachment = NSTextAttachment()
+                        attachment.image = bar
+                        attachment.bounds = NSRect(x: 0, y: -4, width: 14, height: 16)
+                        text.append(NSAttributedString(attachment: attachment))
                     }
-                    let inner = s.innerSummary.map { " · \($0)" } ?? ""
-                    tooltipLines.append("\(p.name)：\(s.primaryLabel)剩余 \(s.menuText)\(inner)")
+                    if store.menuBarMode == .detailed {
+                        let parts = s.metrics.filter { $0.valueText.contains("%") }.map { "\($0.label) \($0.valueText)" }
+                        tooltipLines.append("\(p.name)：\((parts + s.extraLines).joined(separator: " · "))")
+                    } else {
+                        let inner = s.innerSummary.map { " · \($0)" } ?? ""
+                        tooltipLines.append("\(p.name)：\(s.primaryLabel)剩余 \(s.menuText)\(inner)")
+                    }
                 }
             }
         }

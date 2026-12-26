@@ -25,5 +25,8 @@ if [ ! -f Resources/AppIcon.icns ]; then
     fi
 fi
 [ -f Resources/AppIcon.icns ] && cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+if ls Resources/Logos/*.png >/dev/null 2>&1; then
+    cp Resources/Logos/*.png "$APP/Contents/Resources/"
+fi
 
 echo "==> built: $APP"
